@@ -3716,7 +3716,7 @@ class GRCLabPro {
         const risksNoCtrl = d.risks.filter(r => { const linked = d.controls.filter(c => c.riskId === r.id || c.linkedRisk === r.id); return linked.length === 0; });
         if (risksNoCtrl.length > 0) gaps.push({ severity: 'critical', icon: 'bi-exclamation-triangle', text: `${risksNoCtrl.length} risk(s) have no linked controls. Unmitigated risks are audit failures.`, action: 'Add Controls →', tab: 'controls' });
         // Controls without evidence
-        const ctrlNoEv = d.controls.filter(c => { const ev = d.evidence.filter(e => e.controlId === c.id || e.linkedControl === c.id); return ev.length === 0; });
+        const ctrlNoEv = d.controls.filter(c => !d.evidence.some(e => this.evidenceMatchesControl(e, c.id)));
         if (ctrlNoEv.length > 0) gaps.push({ severity: 'warning', icon: 'bi-folder2-open', text: `${ctrlNoEv.length} control(s) have no linked evidence. An auditor will ask "prove it works."`, action: 'Add Evidence →', tab: 'evidence' });
         // Controls not tested
         const ctrlNotTested = d.controls.filter(c => !c.effectiveness || c.effectiveness === 'Not Tested');
@@ -6500,12 +6500,13 @@ renderDonutChart(segments, total) {
         const isEdit = ctrl !== null;
         this.setModalContext('control', { isEdit, item: ctrl });
         const coachBanner = !isEdit ? `<div style="background: linear-gradient(135deg, var(--accent-green-soft), var(--accent-blue-soft)); border-radius: var(--radius-md); padding: 12px; margin-bottom: 16px; border-left: 3px solid var(--accent-green);"><div style="font-size: 11px; font-weight: 700; color: var(--accent-green); margin-bottom: 4px;"><i class="bi bi-mortarboard-fill"></i> COACH TIP</div><div style="font-size: 12px; color: var(--text-secondary); line-height: 1.5;">A good control is <strong>specific, measurable, and testable</strong>. Not &quot;implement security&quot; but &quot;Enforce MFA on all admin accounts using Okta with hardware keys.&quot;</div></div>` : '';
-        openModal(isEdit ? 'Edit Control' : 'Add Control', `${coachBanner}<div class="form-group"><label class="form-label">Name *</label><input type="text" class="form-input" id="f-name" value="${ctrl?.name || ''}" placeholder="e.g. Enforce MFA on all privileged accounts"><div class="beginner-tip"><i class="bi bi-lightbulb"></i> A control is a safeguard. What specific action reduces a risk? Be precise enough that someone could test it.</div></div><div class="form-row"><div class="form-group"><label class="form-label">Framework</label><select class="form-select" id="f-framework">${['ISO 27001', 'ISO 42001', 'NIST CSF', 'SOC 2', 'PCI DSS', 'HIPAA', 'GDPR', 'CIS'].map(f => `<option value="${f}" ${ctrl?.framework === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div><div class="form-group"><label class="form-label">Reference</label><input type="text" class="form-input" id="f-ref" value="${ctrl?.ref || ''}" placeholder="e.g., A.5.17"></div></div><div class="form-row"><div class="form-group"><label class="form-label">Effectiveness</label><select class="form-select" id="f-effectiveness">${['Effective', 'Partially Effective', 'Ineffective', 'Not Tested'].map(e => `<option value="${e}" ${ctrl?.effectiveness === e ? 'selected' : ''}>${e}</option>`).join('')}</select></div><div class="form-group"><label class="form-label">Frequency</label><select class="form-select" id="f-frequency">${['Continuous', 'Monthly', 'Quarterly', 'Annual'].map(f => `<option value="${f}" ${ctrl?.frequency === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div></div><div class="form-group"><label class="form-label">Owner</label><input type="text" class="form-input" id="f-owner" value="${ctrl?.owner || ''}" placeholder="e.g. IAM Team, Security Operations"></div><div class="form-group adv-field"><label class="form-label">Description</label><textarea class="form-textarea" id="f-desc" placeholder="Describe exactly what this control does, how it is implemented, and how you would test it">${ctrl?.description || ''}</textarea></div><div class="rationale-prompt"><label><i class="bi bi-chat-square-text"></i> Decision Rationale — WHY this effectiveness rating?</label><textarea id="f-ctrl-rationale" placeholder="e.g. Rated Effective because MFA is enforced via Okta SSO. Last tested 2025-01-15 with 100% pass rate.">${ctrl?.rationale || ''}</textarea></div>`, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveControl('${ctrl?.id || ''}')">${isEdit ? 'Update' : 'Create'}</button>`);
+        openModal(isEdit ? 'Edit Control' : 'Add Control', `${coachBanner}<div class="form-group"><label class="form-label">Name *</label><input type="text" class="form-input" id="f-name" value="${ctrl?.name || ''}" placeholder="e.g. Enforce MFA on all privileged accounts"><div class="beginner-tip"><i class="bi bi-lightbulb"></i> A control is a safeguard. What specific action reduces a risk? Be precise enough that someone could test it.</div></div><div class="form-row"><div class="form-group"><label class="form-label">Framework</label><select class="form-select" id="f-framework">${['ISO 27001', 'ISO 42001', 'NIST CSF', 'SOC 2', 'PCI DSS', 'HIPAA', 'GDPR', 'CIS'].map(f => `<option value="${f}" ${ctrl?.framework === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div><div class="form-group"><label class="form-label">Reference</label><input type="text" class="form-input" id="f-ref" value="${ctrl?.ref || ''}" placeholder="e.g., A.5.17"></div></div><div class="form-row"><div class="form-group"><label class="form-label">Effectiveness</label><select class="form-select" id="f-effectiveness">${['Effective', 'Partially Effective', 'Ineffective', 'Not Tested'].map(e => `<option value="${e}" ${ctrl?.effectiveness === e ? 'selected' : ''}>${e}</option>`).join('')}</select></div><div class="form-group"><label class="form-label">Frequency</label><select class="form-select" id="f-frequency">${['Continuous', 'Monthly', 'Quarterly', 'Annual'].map(f => `<option value="${f}" ${ctrl?.frequency === f ? 'selected' : ''}>${f}</option>`).join('')}</select></div></div><div class="form-group"><label class="form-label">Related risk (optional)</label><select class="form-select" id="f-ctrl-riskId"><option value="">— None —</option>${this.getActiveData().risks.map(r => `<option value="${this.esc(r.id)}" ${String(ctrl?.riskId || ctrl?.linkedRisk || '') === String(r.id) ? 'selected' : ''}>${this.esc(r.title)}</option>`).join('')}</select><div class="beginner-tip" style="margin-top:6px;"><i class="bi bi-link-45deg"></i> Ties this control to a risk for traceability (with or without treatment control mapping).</div></div><div class="form-group"><label class="form-label">Owner</label><input type="text" class="form-input" id="f-owner" value="${ctrl?.owner || ''}" placeholder="e.g. IAM Team, Security Operations"></div><div class="form-group adv-field"><label class="form-label">Description</label><textarea class="form-textarea" id="f-desc" placeholder="Describe exactly what this control does, how it is implemented, and how you would test it">${ctrl?.description || ''}</textarea></div><div class="rationale-prompt"><label><i class="bi bi-chat-square-text"></i> Decision Rationale — WHY this effectiveness rating?</label><textarea id="f-ctrl-rationale" placeholder="e.g. Rated Effective because MFA is enforced via Okta SSO. Last tested 2025-01-15 with 100% pass rate.">${ctrl?.rationale || ''}</textarea></div>`, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveControl('${ctrl?.id || ''}')">${isEdit ? 'Update' : 'Create'}</button>`);
     }
     saveControl(editId) {
         const name = document.getElementById('f-name').value.trim();
         if (!name) { this.toast('Please enter name', 'error'); return; }
-        const item = { id: editId || this.generateId('CTL'), name, framework: document.getElementById('f-framework').value, ref: document.getElementById('f-ref').value, effectiveness: document.getElementById('f-effectiveness').value, frequency: document.getElementById('f-frequency').value, owner: document.getElementById('f-owner').value, description: document.getElementById('f-desc')?.value || '', rationale: document.getElementById('f-ctrl-rationale')?.value || '', createdAt: editId ? this.getActiveData().controls.find(c => c.id === editId)?.createdAt : new Date().toISOString(), updatedAt: new Date().toISOString() };
+        const riskLink = (document.getElementById('f-ctrl-riskId')?.value || '').trim();
+        const item = { id: editId || this.generateId('CTL'), name, framework: document.getElementById('f-framework').value, ref: document.getElementById('f-ref').value, effectiveness: document.getElementById('f-effectiveness').value, frequency: document.getElementById('f-frequency').value, owner: document.getElementById('f-owner').value, description: document.getElementById('f-desc')?.value || '', rationale: document.getElementById('f-ctrl-rationale')?.value || '', riskId: riskLink || null, linkedRisk: riskLink || null, createdAt: editId ? this.getActiveData().controls.find(c => c.id === editId)?.createdAt : new Date().toISOString(), updatedAt: new Date().toISOString() };
         if (editId) { const idx = this.getActiveData().controls.findIndex(c => c.id === editId); if (idx !== -1) this.getActiveData().controls[idx] = item; } else { this.getActiveData().controls.push(item); }
         this.saveData('controls'); closeModal(); this.renderControls(); this.toast(editId ? 'Control updated' : 'Control created', 'success');
         if (!editId) this.showWorkflowPrompt('Control Created — Next Step', 'Now collect evidence that proves this control works. Screenshots, logs, policy docs — whatever an auditor would need to see.', 'evidence', 'Add Evidence →');
@@ -6541,6 +6542,78 @@ renderDonutChart(segments, total) {
             return { kind: 'issue', title: treatment.issueId, id: treatment.issueId };
         }
         return { kind: 'item', title: 'Unlinked treatment', id: '' };
+    }
+    /** IDs of controls mapped to a treatment (multi-select + legacy single controlId). */
+    getTreatmentControlIds(treatment) {
+        if (!treatment) return [];
+        const ids = [];
+        if (Array.isArray(treatment.controlIds) && treatment.controlIds.length) {
+            treatment.controlIds.forEach(id => { if (id) ids.push(String(id)); });
+        } else if (treatment.controlId) {
+            ids.push(String(treatment.controlId));
+        }
+        return [...new Set(ids)];
+    }
+    /** Evidence row links to a control via controlId, relatedTo, related, or linkedControl. */
+    evidenceMatchesControl(evidence, controlId) {
+        if (!evidence || !controlId) return false;
+        const cid = String(controlId);
+        return String(evidence.controlId || '') === cid
+            || String(evidence.relatedTo || '') === cid
+            || String(evidence.related || '') === cid
+            || String(evidence.linkedControl || '') === cid;
+    }
+    /** Unique control objects for all treatments on a risk (or any treatment list). */
+    getUniqueControlsForTreatments(treatments, d = this.getActiveData()) {
+        const seen = new Set();
+        const out = [];
+        (treatments || []).forEach(t => {
+            this.getTreatmentControlIds(t).forEach(id => {
+                if (seen.has(id)) return;
+                const c = (d.controls || []).find(x => String(x.id) === String(id));
+                if (c) { seen.add(id); out.push(c); }
+            });
+        });
+        return out;
+    }
+    /** All controls traceable to a risk: treatment mappings + control.riskId/linkedRisk + evidence tagged with riskId. */
+    getLinkedControlsForRisk(risk, d = this.getActiveData()) {
+        if (!risk) return [];
+        const rid = String(risk.id);
+        const treatments = (d.treatments || []).filter(t => String(t.riskId || '') === rid);
+        const fromTreatment = this.getUniqueControlsForTreatments(treatments, d);
+        const fromControl = (d.controls || []).filter(c => c.riskId === risk.id || c.linkedRisk === risk.id);
+        const fromEvidence = [];
+        (d.evidence || []).forEach(e => {
+            if (String(e.riskId || '') !== rid) return;
+            const cid = e.controlId || e.relatedTo || e.related || e.linkedControl;
+            if (!cid) return;
+            const c = (d.controls || []).find(x => String(x.id) === String(cid));
+            if (c) fromEvidence.push(c);
+        });
+        const seen = new Set();
+        const out = [];
+        [...fromTreatment, ...fromControl, ...fromEvidence].forEach(c => {
+            if (!c || seen.has(c.id)) return;
+            seen.add(c.id);
+            out.push(c);
+        });
+        return out;
+    }
+    /** Evidence for a risk: items tagged with riskId, plus items linked to any control in getLinkedControlsForRisk. */
+    getEvidenceForRisk(risk, d = this.getActiveData()) {
+        const linkedControls = this.getLinkedControlsForRisk(risk, d);
+        const ctrlSet = new Set(linkedControls.map(c => c.id));
+        const out = [];
+        const seen = new Set();
+        (d.evidence || []).forEach(e => {
+            if (seen.has(e.id)) return;
+            if (String(e.riskId || '') === String(risk.id)) { seen.add(e.id); out.push(e); return; }
+            for (const cid of ctrlSet) {
+                if (this.evidenceMatchesControl(e, cid)) { seen.add(e.id); out.push(e); return; }
+            }
+        });
+        return out;
     }
     renderTreatments() {
         const c = document.getElementById('tab-treatments');
@@ -6605,7 +6678,28 @@ renderDonutChart(segments, total) {
                 ${records.length === 0 ? `<div class="beginner-tip" style="display:block; margin-top:8px;"><i class="bi bi-info-circle"></i> ${config.emptyText}</div>` : ''}
             </div>
         `;
-        openModal(isEdit ? 'Edit Treatment' : 'Add Treatment', `${relationFieldHtml}<div class="form-row"><div class="form-group"><label class="form-label">Type</label><select class="form-select" id="f-type">${['Mitigate', 'Accept', 'Transfer', 'Avoid'].map(ty => `<option value="${ty}" ${t?.type === ty ? 'selected' : ''}>${ty}</option>`).join('')}</select></div><div class="form-group"><label class="form-label">Status</label><select class="form-select" id="f-status">${['Planned', 'In Progress', 'Completed'].map(s => `<option value="${s}" ${t?.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div><div class="form-row"><div class="form-group"><label class="form-label">Owner</label><input type="text" class="form-input" id="f-owner" value="${t?.owner || ''}"></div><div class="form-group"><label class="form-label">Due Date</label><input type="date" class="form-input" id="f-due" value="${t?.dueDate?.split('T')[0] || ''}"></div></div><div class="form-group"><label class="form-label">Plan</label><textarea class="form-textarea" id="f-plan">${t?.plan || ''}</textarea></div>`, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveTreatment('${t?.id || ''}')">${isEdit ? 'Update' : 'Create'}</button>`);
+        const selectedCtrlIds = new Set(this.getTreatmentControlIds(t));
+        const controls = data.controls || [];
+        const controlMultiHtml = `
+            <div class="form-group">
+                <label class="form-label">Mapped controls</label>
+                <div style="max-height: 220px; overflow-y: auto; border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: 6px 8px; background: var(--bg-elevated);">
+                    ${controls.length ? controls.map(c => `
+                        <label style="display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px; margin: 0; border-radius: 6px; cursor: pointer; font-size: 13px; line-height: 1.35; user-select: none;" onmouseover="this.style.background='var(--bg-surface)'" onmouseout="this.style.background='transparent'">
+                            <input type="checkbox" class="f-treatment-control-cb" value="${this.esc(c.id)}" ${selectedCtrlIds.has(String(c.id)) ? 'checked' : ''} style="margin-top: 3px; flex-shrink: 0; width: 16px; height: 16px; accent-color: var(--accent-purple); cursor: pointer;">
+                            <span style="min-width: 0;"><strong style="font-weight: 600;">${this.esc(c.name)}</strong><span style="color: var(--text-muted); font-size: 11px; display: block; font-family: var(--font-mono, monospace); margin-top: 2px;">${this.esc(c.id)}${c.framework ? ' · ' + this.esc(c.framework) : ''}</span></span>
+                        </label>
+                    `).join('') : `<div class="text-muted" style="padding: 12px; font-size: 12px;">No controls in the catalog yet.</div>`}
+                </div>
+                <div class="text-muted" style="font-size: 11px; margin-top: 8px;">Tick every control this treatment supports. Used for Risk → Treatment → Control → Evidence traceability.</div>
+                ${controls.length ? `<div style="margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('.f-treatment-control-cb').forEach(function(el){ el.checked = true; })"><i class="bi bi-check2-all"></i> Select all</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick="document.querySelectorAll('.f-treatment-control-cb').forEach(function(el){ el.checked = false; })"><i class="bi bi-x-lg"></i> Clear</button>
+                </div>` : ''}
+                ${controls.length === 0 ? `<div class="beginner-tip" style="display:block; margin-top:8px;"><i class="bi bi-info-circle"></i> Add controls in Control Catalog first.</div>` : ''}
+            </div>
+        `;
+        openModal(isEdit ? 'Edit Treatment' : 'Add Treatment', `${relationFieldHtml}${controlMultiHtml}<div class="form-row"><div class="form-group"><label class="form-label">Type</label><select class="form-select" id="f-type">${['Mitigate', 'Accept', 'Transfer', 'Avoid'].map(ty => `<option value="${ty}" ${t?.type === ty ? 'selected' : ''}>${ty}</option>`).join('')}</select></div><div class="form-group"><label class="form-label">Status</label><select class="form-select" id="f-status">${['Planned', 'In Progress', 'Completed'].map(s => `<option value="${s}" ${t?.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div><div class="form-row"><div class="form-group"><label class="form-label">Owner</label><input type="text" class="form-input" id="f-owner" value="${t?.owner || ''}"></div><div class="form-group"><label class="form-label">Due Date</label><input type="date" class="form-input" id="f-due" value="${t?.dueDate?.split('T')[0] || ''}"></div></div><div class="form-group"><label class="form-label">Plan</label><textarea class="form-textarea" id="f-plan">${t?.plan || ''}</textarea></div>`, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveTreatment('${t?.id || ''}')">${isEdit ? 'Update' : 'Create'}</button>`);
     }
     saveTreatment(editId) {
         const config = this.getTreatmentLinkConfig();
@@ -6615,6 +6709,7 @@ renderDonutChart(segments, total) {
             return;
         }
         const existing = editId ? this.getActiveData().treatments.find(t => t.id === editId) : null;
+        const controlIds = Array.from(document.querySelectorAll('.f-treatment-control-cb:checked')).map(el => el.value).filter(Boolean);
         const item = {
             id: editId || this.generateId('TRT'),
             riskId: config.relationType === 'risk' ? relationId : null,
@@ -6624,6 +6719,8 @@ renderDonutChart(segments, total) {
             owner: document.getElementById('f-owner').value,
             dueDate: document.getElementById('f-due').value || null,
             plan: document.getElementById('f-plan').value,
+            controlIds,
+            controlId: controlIds[0] || null,
             createdAt: existing?.createdAt || new Date().toISOString(),
             updatedAt: new Date().toISOString()
         };
@@ -7208,12 +7305,21 @@ renderDonutChart(segments, total) {
     editAudit(id) { const a = this.getActiveData().audits.find(x => x.id === id); if (a) this.showAuditModal(a); }
     renderEvidence() {
         const c = document.getElementById('tab-evidence');
-        c.innerHTML = `<div class="table-container"><div class="table-header"><h3 class="table-title">Evidence Library</h3><button class="btn btn-primary btn-sm" onclick="app.showEvidenceModal()"><i class="bi bi-plus-lg"></i> Add Evidence</button></div>${this.getActiveData().evidence.length > 0 ? `<table><thead><tr><th>ID</th><th>Title</th><th>Type</th><th>Related To</th><th>Owner</th><th>Actions</th></tr></thead><tbody>${this.getActiveData().evidence.map(e => `<tr><td><span class="font-mono text-muted">${e.id}</span></td><td class="font-semibold">${e.title}</td><td><span class="badge badge-blue">${e.type}</span></td><td>${e.relatedTo || '-'}</td><td>${e.owner}</td><td><button class="btn btn-ghost btn-sm" onclick="app.editEvidence('${e.id}')"><i class="bi bi-pencil"></i></button><button class="btn btn-ghost btn-sm" onclick="app.deleteItem('evidence','${e.id}')"><i class="bi bi-trash3"></i></button></td></tr>`).join('')}</tbody></table>` : this.renderEmpty('bi-folder2-open', 'No Evidence Yet', 'Upload and organize audit evidence.', 'showEvidenceModal')}</div>`;
+        const d = this.getActiveData();
+        c.innerHTML = `<div class="table-container"><div class="table-header"><h3 class="table-title">Evidence Library</h3><button class="btn btn-primary btn-sm" onclick="app.showEvidenceModal()"><i class="bi bi-plus-lg"></i> Add Evidence</button></div>${d.evidence.length > 0 ? `<table><thead><tr><th>ID</th><th>Title</th><th>Type</th><th>Related Control</th><th>Owner</th><th>Actions</th></tr></thead><tbody>${d.evidence.map(e => {
+            const ctrlId = e.controlId || e.relatedTo || e.related || e.linkedControl || '';
+            const ctrl = ctrlId ? d.controls.find(c => c.id === ctrlId) : null;
+            const relatedLabel = ctrl ? ctrl.name : (ctrlId || '-');
+            const fullTitle = this.esc(e.title || '');
+            const shortTitle = fullTitle.length > 60 ? (fullTitle.substring(0, 60) + '…') : fullTitle;
+            return `<tr><td><span class="font-mono text-muted">${this.esc(e.id)}</span></td><td class="font-semibold" style="max-width: 420px;"><span title="${fullTitle}" style="display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; word-break: break-word;">${shortTitle}</span></td><td><span class="badge badge-blue">${this.esc(e.type)}</span></td><td>${this.esc(relatedLabel)}</td><td>${this.esc(e.owner)}</td><td><button class="btn btn-ghost btn-sm" onclick="app.editEvidence('${this.esc(e.id).replace(/'/g, "\\'")}')"><i class="bi bi-pencil"></i></button><button class="btn btn-ghost btn-sm" onclick="app.deleteItem('evidence','${this.esc(e.id).replace(/'/g, "\\'")}')"><i class="bi bi-trash3"></i></button></td></tr>`;
+        }).join('')}</tbody></table>` : this.renderEmpty('bi-folder2-open', 'No Evidence Yet', 'Upload and organize audit evidence.', 'showEvidenceModal')}</div>`;
     }
     showEvidenceModal(e = null) {
         const isEdit = e !== null;
         this.setModalContext('evidence', { isEdit, item: e });
-        openModal(isEdit ? 'Edit Evidence' : 'Add Evidence', `<div class="form-group"><label class="form-label">Title *</label><input type="text" class="form-input" id="f-title" value="${e?.title || ''}"></div><div class="form-row"><div class="form-group"><label class="form-label">Type</label><select class="form-select" id="f-type">${['Screenshot', 'Document', 'Report', 'Export', 'Configuration', 'Log'].map(t => `<option value="${t}" ${e?.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div><div class="form-group"><label class="form-label">Related Control</label><select class="form-select" id="f-related"><option value="">-- None --</option>${this.getActiveData().controls.map(c => `<option value="${c.id}" ${e?.relatedTo === c.id ? 'selected' : ''}>${c.name}</option>`).join('')}</select></div></div><div class="form-group"><label class="form-label">Owner</label><input type="text" class="form-input" id="f-owner" value="${e?.owner || ''}"></div><div class="form-group"><label class="form-label">URL/Location</label><input type="text" class="form-input" id="f-url" value="${e?.url || ''}"></div><div class="form-group">
+        const selectedCtrlId = e?.controlId || e?.relatedTo || e?.related || e?.linkedControl || '';
+        openModal(isEdit ? 'Edit Evidence' : 'Add Evidence', `<div class="form-group"><label class="form-label">Title *</label><input type="text" class="form-input" id="f-title" value="${this.esc(e?.title || '')}"></div><div class="form-row"><div class="form-group"><label class="form-label">Type</label><select class="form-select" id="f-type">${['Screenshot', 'Document', 'Report', 'Export', 'Configuration', 'Log'].map(t => `<option value="${this.esc(t)}" ${e?.type === t ? 'selected' : ''}>${this.esc(t)}</option>`).join('')}</select></div><div class="form-group"><label class="form-label">Related Control</label><select class="form-select" id="f-related"><option value="">-- None --</option>${this.getActiveData().controls.map(c => `<option value="${this.esc(c.id)}" ${selectedCtrlId === c.id ? 'selected' : ''}>${this.esc(c.name)}</option>`).join('')}</select></div></div><div class="form-group"><label class="form-label">Related risk (optional)</label><select class="form-select" id="f-evidence-riskId"><option value="">— None —</option>${this.getActiveData().risks.map(r => `<option value="${this.esc(r.id)}" ${String(e?.riskId || '') === String(r.id) ? 'selected' : ''}>${this.esc(r.title)}</option>`).join('')}</select><div class="text-muted" style="font-size:11px;margin-top:4px;">Tags this artifact to a risk for traceability reports.</div></div><div class="form-group"><label class="form-label">Owner</label><input type="text" class="form-input" id="f-owner" value="${this.esc(e?.owner || '')}"></div><div class="form-group"><label class="form-label">URL/Location</label><input type="text" class="form-input" id="f-url" value="${this.esc(e?.url || '')}"></div><div class="form-group">
             <label class="form-label">Attachment (optional — stored locally in your browser)</label>
             <input type="file" class="form-input" id="f-file" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt">
             <div class="text-muted" style="margin-top:6px;">
@@ -7222,7 +7328,7 @@ renderDonutChart(segments, total) {
             ${e?.attachment ? `<label style="display:flex; align-items:center; gap:8px; margin-top:8px;">
                 <input type="checkbox" id="f-file-remove"> Remove current attachment
             </label>` : ``}
-        </div><div class="form-group"><label class="form-label">Notes</label><textarea class="form-textarea" id="f-notes">${e?.notes || ''}</textarea></div>`, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveEvidence('${e?.id || ''}')">${isEdit ? 'Update' : 'Create'}</button>`);
+        </div><div class="form-group"><label class="form-label">Notes</label><textarea class="form-textarea" id="f-notes">${this.esc(e?.notes || '')}</textarea></div>`, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveEvidence('${this.esc(e?.id || '')}')">${isEdit ? 'Update' : 'Create'}</button>`);
     }
     
 saveEvidence(editId) {
@@ -7236,10 +7342,13 @@ saveEvidence(editId) {
             id: editId || this.generateId('EVD'),
             title,
             type: document.getElementById('f-type').value,
-            related: document.getElementById('f-related').value,
+            // canonical field name: controlId (keep relatedTo for backwards compatibility with older UI/table references)
+            controlId: document.getElementById('f-related').value,
+            relatedTo: document.getElementById('f-related').value,
             owner: document.getElementById('f-owner').value.trim(),
             url: document.getElementById('f-url').value.trim(),
             notes: document.getElementById('f-notes').value.trim(),
+            riskId: (document.getElementById('f-evidence-riskId')?.value || '').trim() || null,
             createdAt: editId ? (existing?.createdAt || new Date().toISOString()) : new Date().toISOString(),
             updatedAt: new Date().toISOString(),
             uploadedAt: editId ? (existing?.uploadedAt || new Date().toISOString()) : new Date().toISOString(),
@@ -7753,7 +7862,7 @@ saveEvidence(editId) {
         // Calculate traceability metrics
         const risksWithTreatments = d.risks.filter(r => d.treatments.some(t => t.riskId === r.id)).length;
         const risksWithoutTreatments = d.risks.length - risksWithTreatments;
-        const controlsWithEvidence = d.controls.filter(c => d.evidence.some(e => e.controlId === c.id)).length;
+        const controlsWithEvidence = d.controls.filter(c => d.evidence.some(e => this.evidenceMatchesControl(e, c.id))).length;
         const controlsWithoutEvidence = d.controls.length - controlsWithEvidence;
         const controlsTested = d.controls.filter(c => d.controlTests.some(t => t.controlId === c.id)).length;
         const findingsWithOwner = d.findings.filter(f => f.owner).length;
@@ -7909,7 +8018,7 @@ saveEvidence(editId) {
                                 </tr>
                                 <tr onclick="app.setTraceabilityView('control-evidence')" style="cursor: pointer;" onmouseover="this.style.background='var(--bg-elevated)'" onmouseout="this.style.background='transparent'">
                                     <td style="padding: 14px 16px;"><i class="bi bi-arrow-right" style="color: var(--accent-green);"></i> Controls → Evidence</td>
-                                    <td style="padding: 14px 16px; text-align: right;"><span class="badge badge-green">${d.evidence.filter(e => e.controlId).length} links</span></td>
+                                    <td style="padding: 14px 16px; text-align: right;"><span class="badge badge-green">${d.evidence.filter(e => e.controlId || e.relatedTo || e.related || e.linkedControl).length} links</span></td>
                                 </tr>
                                 <tr onclick="app.setTraceabilityView('control-evidence')" style="cursor: pointer;" onmouseover="this.style.background='var(--bg-elevated)'" onmouseout="this.style.background='transparent'">
                                     <td style="padding: 14px 16px;"><i class="bi bi-arrow-right" style="color: var(--accent-purple);"></i> Controls → Tests</td>
@@ -7973,7 +8082,7 @@ saveEvidence(editId) {
                             <tbody>
                                 ${d.risks.map(risk => {
                                     const treatments = d.treatments.filter(t => t.riskId === risk.id);
-                                    const linkedControls = treatments.map(t => d.controls.find(c => c.id === t.controlId)).filter(Boolean);
+                                    const linkedControls = this.getLinkedControlsForRisk(risk, d);
                                     const score = risk.likelihood * risk.impact;
                                     const scoreClass = score >= 20 ? 'red' : score >= 12 ? 'amber' : score >= 6 ? 'blue' : 'green';
                                     const hasTreatment = treatments.length > 0;
@@ -8043,7 +8152,7 @@ saveEvidence(editId) {
                             </thead>
                             <tbody>
                                 ${d.controls.map(ctrl => {
-                                    const evidence = d.evidence.filter(e => e.controlId === ctrl.id);
+                                    const evidence = d.evidence.filter(e => this.evidenceMatchesControl(e, ctrl.id));
                                     const tests = d.controlTests.filter(t => t.controlId === ctrl.id);
                                     const hasEvidence = evidence.length > 0;
                                     const hasTested = tests.length > 0;
@@ -8061,7 +8170,7 @@ saveEvidence(editId) {
                                             <td style="padding: 14px 16px;">
                                                 ${evidence.length > 0 ? evidence.map(e => `
                                                     <div style="font-size: 12px; padding: 4px 8px; background: var(--accent-green-soft); border-radius: 4px; margin-bottom: 4px;">
-                                                        <i class="bi bi-file-earmark" style="margin-right: 4px;"></i> ${e.name.substring(0, 25)}...
+                                                        <i class="bi bi-file-earmark" style="margin-right: 4px;"></i> ${this.esc((e.title || e.name || 'Evidence').substring(0, 40))}${(e.title || e.name || '').length > 40 ? '…' : ''}
                                                     </div>
                                                 `).join('') : `<span style="color: var(--text-muted); font-size: 12px;"><i class="bi bi-exclamation-circle" style="color: var(--accent-amber);"></i> No evidence</span>`}
                                             </td>
@@ -8095,7 +8204,7 @@ saveEvidence(editId) {
     
     renderGapAnalysis(d, stats) {
         const untreatedRisks = d.risks.filter(r => !d.treatments.some(t => t.riskId === r.id));
-        const controlsWithoutEvidence = d.controls.filter(c => !d.evidence.some(e => e.controlId === c.id));
+        const controlsWithoutEvidence = d.controls.filter(c => !d.evidence.some(e => this.evidenceMatchesControl(e, c.id)));
         const untestedControls = d.controls.filter(c => !d.controlTests.some(t => t.controlId === c.id));
         const findingsOpen = d.findings.filter(f => f.status === 'Open');
         const itgcUntested = (d.itgcControls||[]).filter(i => !i.testStatus || i.testStatus === 'Pending');
@@ -8307,8 +8416,8 @@ saveEvidence(editId) {
                         <div style="max-height: 400px; overflow-y: auto;">
                             ${d.risks.slice(0, 10).map(risk => {
                                 const treatments = d.treatments.filter(t => t.riskId === risk.id);
-                                const linkedControls = treatments.map(t => d.controls.find(c => c.id === t.controlId)).filter(Boolean);
-                                const allEvidence = linkedControls.flatMap(c => d.evidence.filter(e => e.controlId === c.id));
+                                const linkedControls = this.getLinkedControlsForRisk(risk, d);
+                                const allEvidence = this.getEvidenceForRisk(risk, d);
                                 const score = risk.likelihood * risk.impact;
                                 const scoreClass = score >= 20 ? 'red' : score >= 12 ? 'amber' : score >= 6 ? 'blue' : 'green';
                                 
@@ -8367,8 +8476,8 @@ saveEvidence(editId) {
         if (!risk) return;
         
         const treatments = d.treatments.filter(t => t.riskId === riskId);
-        const linkedControls = treatments.map(t => d.controls.find(c => c.id === t.controlId)).filter(Boolean);
-        const allEvidence = linkedControls.flatMap(c => d.evidence.filter(e => e.controlId === c.id));
+        const linkedControls = this.getLinkedControlsForRisk(risk, d);
+        const allEvidence = this.getEvidenceForRisk(risk, d);
         const score = risk.likelihood * risk.impact;
         const scoreClass = score >= 20 ? 'red' : score >= 12 ? 'amber' : score >= 6 ? 'blue' : 'green';
         
@@ -8400,35 +8509,46 @@ saveEvidence(editId) {
         } else if (type === 'treatment') {
             title = 'Treatments for: ' + risk.title;
             content = treatments.length > 0 ? `
-                ${treatments.map(t => `
+                ${treatments.map(t => {
+                    const mapIds = this.getTreatmentControlIds(t);
+                    const mapLabels = mapIds.map(id => { const c = d.controls.find(x => String(x.id) === String(id)); return c ? c.name : id; }).filter(Boolean);
+                    return `
                     <div class="card" style="margin-bottom: 12px;">
                         <div class="card-body" style="padding: 14px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                                <span class="badge badge-${t.type === 'Mitigate' ? 'green' : t.type === 'Transfer' ? 'purple' : t.type === 'Avoid' ? 'amber' : 'gray'}">${t.type}</span>
-                                <span class="badge badge-${t.status === 'Completed' ? 'green' : t.status === 'In Progress' ? 'amber' : 'gray'}">${t.status}</span>
+                            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px;">
+                                <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                                    <span class="badge badge-${t.type === 'Mitigate' ? 'green' : t.type === 'Transfer' ? 'purple' : t.type === 'Avoid' ? 'amber' : 'gray'}">${t.type}</span>
+                                    <span class="badge badge-${t.status === 'Completed' ? 'green' : t.status === 'In Progress' ? 'amber' : 'gray'}">${t.status}</span>
+                                </div>
+                                <button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); closeModal(); app.editTreatment('${String(t.id).replace(/'/g, "\\'")}');" title="Edit treatment"><i class="bi bi-pencil"></i></button>
                             </div>
                             <p style="font-size: 13px; margin: 0;">${t.plan || 'No plan documented'}</p>
                             <div style="font-size: 11px; color: var(--text-muted); margin-top: 8px;">Owner: ${t.owner || 'Unassigned'}</div>
+                            ${mapLabels.length ? `<div style="font-size: 11px; color: var(--text-secondary); margin-top: 8px;"><strong>Mapped controls:</strong> ${mapLabels.map(x => this.esc(x)).join(', ')}</div>` : ''}
                         </div>
                     </div>
-                `).join('')}
+                `;
+                }).join('')}
             ` : `<div style="text-align: center; padding: 30px; color: var(--text-muted);"><i class="bi bi-bandaid" style="font-size: 32px; margin-bottom: 12px; display: block; opacity: 0.3;"></i>No treatments defined for this risk</div>`;
-            actionButtons = `<button class="btn btn-primary" onclick="closeModal(); app.switchTab('treatments');"><i class="bi bi-plus"></i> Add Treatment</button>`;
+            actionButtons = `<button class="btn btn-secondary" onclick="closeModal(); app.switchTab('treatments');"><i class="bi bi-list-ul"></i> All treatments</button><button class="btn btn-primary" onclick="closeModal(); app.showTreatmentModal();"><i class="bi bi-plus"></i> Add Treatment</button>`;
         } else if (type === 'control') {
             title = 'Controls for: ' + risk.title;
             content = linkedControls.length > 0 ? `
                 ${linkedControls.map(c => `
                     <div class="card" style="margin-bottom: 12px; cursor: pointer;" onclick="closeModal(); app.editControl('${c.id}');">
                         <div class="card-body" style="padding: 14px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                                <span style="font-weight: 600;">${c.name}</span>
-                                <span class="badge badge-${c.effectiveness === 'Effective' ? 'green' : c.effectiveness === 'Partially Effective' ? 'amber' : 'red'}">${c.effectiveness}</span>
+                            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px;">
+                                <span style="font-weight: 600;">${this.esc(c.name)}</span>
+                                <span style="display: flex; align-items: center; gap: 6px;">
+                                    <span class="badge badge-${c.effectiveness === 'Effective' ? 'green' : c.effectiveness === 'Partially Effective' ? 'amber' : 'red'}">${c.effectiveness}</span>
+                                    <button type="button" class="btn btn-ghost btn-sm" onclick="event.stopPropagation(); closeModal(); app.editControl('${String(c.id).replace(/'/g, "\\'")}');" title="Edit control"><i class="bi bi-pencil"></i></button>
+                                </span>
                             </div>
-                            <div style="font-size: 12px; color: var(--text-muted);">${c.framework} • ${c.ref || 'No ref'}</div>
+                            <div style="font-size: 12px; color: var(--text-muted);">${this.esc(c.framework)} • ${this.esc(c.ref || 'No ref')}</div>
                         </div>
                     </div>
                 `).join('')}
-            ` : `<div style="text-align: center; padding: 30px; color: var(--text-muted);"><i class="bi bi-shield" style="font-size: 32px; margin-bottom: 12px; display: block; opacity: 0.3;"></i>No controls linked to treatments for this risk</div>`;
+            ` : `<div style="text-align: center; padding: 30px; color: var(--text-muted);"><i class="bi bi-shield" style="font-size: 32px; margin-bottom: 12px; display: block; opacity: 0.3;"></i>No controls found for this risk. Map controls on treatments, set <strong>Related risk</strong> on controls, or tag evidence with a risk.</div>`;
             actionButtons = `<button class="btn btn-primary" onclick="closeModal(); app.switchTab('controls');"><i class="bi bi-plus"></i> Add Control</button>`;
         } else if (type === 'evidence') {
             title = 'Evidence for: ' + risk.title;
@@ -8436,17 +8556,20 @@ saveEvidence(editId) {
                 ${allEvidence.map(e => `
                     <div class="card" style="margin-bottom: 12px;">
                         <div class="card-body" style="padding: 14px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                                <span style="font-weight: 600;">${e.title}</span>
-                                <span class="badge badge-blue">${e.type || 'Document'}</span>
+                            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px;">
+                                <span style="font-weight: 600;">${this.esc(e.title)}</span>
+                                <span style="display: flex; align-items: center; gap: 6px;">
+                                    <span class="badge badge-blue">${this.esc(e.type || 'Document')}</span>
+                                    <button type="button" class="btn btn-ghost btn-sm" onclick="closeModal(); app.editEvidence('${String(e.id).replace(/'/g, "\\'")}');" title="Edit evidence"><i class="bi bi-pencil"></i></button>
+                                </span>
                             </div>
-                            <div style="font-size: 12px; color: var(--text-muted);">${e.notes || 'No notes'}</div>
+                            <div style="font-size: 12px; color: var(--text-muted);">${this.esc(e.notes || 'No notes')}</div>
                             ${e.url ? `<a href="${e.url}" target="_blank" style="font-size: 11px; color: var(--accent-blue);"><i class="bi bi-link-45deg"></i> View attachment</a>` : ''}
                         </div>
                     </div>
                 `).join('')}
-            ` : `<div style="text-align: center; padding: 30px; color: var(--text-muted);"><i class="bi bi-file-earmark" style="font-size: 32px; margin-bottom: 12px; display: block; opacity: 0.3;"></i>No evidence linked to controls for this risk</div>`;
-            actionButtons = `<button class="btn btn-primary" onclick="closeModal(); app.switchTab('evidence');"><i class="bi bi-plus"></i> Add Evidence</button>`;
+            ` : `<div style="text-align: center; padding: 30px; color: var(--text-muted);"><i class="bi bi-file-earmark" style="font-size: 32px; margin-bottom: 12px; display: block; opacity: 0.3;"></i>No evidence found for this risk. Link evidence to controls (or set <strong>Related risk</strong> on evidence) and ensure controls tie to the risk via treatments or control <strong>Related risk</strong>.</div>`;
+            actionButtons = `<button class="btn btn-secondary" onclick="closeModal(); app.switchTab('evidence');"><i class="bi bi-folder2-open"></i> Evidence library</button><button class="btn btn-primary" onclick="closeModal(); app.showEvidenceModal();"><i class="bi bi-plus"></i> Add Evidence</button>`;
         }
         
         openModal(title, content, `
@@ -8458,23 +8581,28 @@ saveEvidence(editId) {
     exportTraceabilityMatrix() {
         const d = this.getActiveData();
         let csv = 'Risk ID,Risk Title,Risk Score,Treatment Type,Control ID,Control Name,Evidence Count,Test Result\\n';
+        const esc = (s) => String(s ?? '').replace(/"/g, '""');
         
         d.risks.forEach(risk => {
             const treatments = d.treatments.filter(t => t.riskId === risk.id);
             const score = risk.likelihood * risk.impact;
+            const linkedControls = this.getLinkedControlsForRisk(risk, d);
+            const tTypes = treatments.length ? treatments.map(t => t.type).join(' + ') : '';
             
-            if (treatments.length > 0) {
-                treatments.forEach(t => {
-                    const ctrl = d.controls.find(c => c.id === t.controlId);
-                    const evidenceCount = ctrl ? d.evidence.filter(e => e.controlId === ctrl.id).length : 0;
-                    const tests = ctrl ? d.controlTests.filter(ct => ct.controlId === ctrl.id) : [];
-                    const testResult = tests.length > 0 ? tests[tests.length - 1].result : 'Not Tested';
-                    
-                    csv += `"${risk.id}","${risk.title}",${score},"${t.type}","${ctrl?.id || ''}","${ctrl?.name || ''}",${evidenceCount},"${testResult}"\\n`;
-                });
-            } else {
-                csv += `"${risk.id}","${risk.title}",${score},"No Treatment","","",0,"N/A"\\n`;
+            if (linkedControls.length === 0) {
+                if (treatments.length === 0) {
+                    csv += `"${esc(risk.id)}","${esc(risk.title)}",${score},"No Treatment","","",0,"N/A"\\n`;
+                } else {
+                    csv += `"${esc(risk.id)}","${esc(risk.title)}",${score},"${esc(tTypes)}","","",0,"No control linked"\\n`;
+                }
+                return;
             }
+            linkedControls.forEach(ctrl => {
+                const evidenceCount = d.evidence.filter(e => this.evidenceMatchesControl(e, ctrl.id)).length;
+                const tests = d.controlTests.filter(ct => ct.controlId === ctrl.id);
+                const testResult = tests.length > 0 ? tests[tests.length - 1].result : 'Not Tested';
+                csv += `"${esc(risk.id)}","${esc(risk.title)}",${score},"${esc(tTypes || '—')}","${esc(ctrl.id)}","${esc(ctrl.name)}",${evidenceCount},"${esc(testResult)}"\\n`;
+            });
         });
         
         const blob = new Blob([csv.replace(/\\\\n/g, '\\n')], { type: 'text/csv' });
@@ -8635,7 +8763,7 @@ saveEvidence(editId) {
         }
 
         if (reportType === 'assurance') {
-            const linkedEvidence = d.evidence.filter(e => e.relatedTo).length;
+            const linkedEvidence = d.evidence.filter(e => e.controlId || e.relatedTo || e.related || e.linkedControl).length;
             const linkedTests = d.controlTests.filter(t => t.controlId).length;
             const openFindingsCount = d.findings.filter(f => f.status !== 'Closed').length;
             const assuranceGaps = [
@@ -8666,13 +8794,14 @@ saveEvidence(editId) {
                         </div>
                         <h4 style="font-size:14px;margin-bottom:16px;padding-bottom:8px;border-bottom:1px solid var(--border-subtle);">Recent assurance records</h4>
                         <table>
-                            <thead><tr><th>Type</th><th>Name</th><th>Linked To</th><th>Owner</th><th>Status / Note</th></tr></thead>
+                            <thead><tr><th>Type</th><th>Name</th><th>Linked To</th><th>Owner</th><th>Status / Note</th><th style="width:72px;">Actions</th></tr></thead>
                             <tbody>
                                 ${[
-                                    ...d.evidence.slice(0,5).map(e => ({ type:'Evidence', name:e.title, linked:e.relatedTo || '-', owner:e.owner || '-', note:e.type || 'Document' })),
-                                    ...d.controlTests.slice(0,5).map(t => ({ type:'Test', name:t.controlName || t.controlId || t.id, linked:t.controlId || '-', owner:t.tester || t.owner || '-', note:t.result || t.status || '-' })),
-                                    ...d.findings.slice(0,5).map(f => ({ type:'Finding', name:f.title || f.name || f.id, linked:f.relatedTo || f.controlId || '-', owner:f.owner || '-', note:f.status || '-' }))
-                                ].slice(0,10).map(row => `<tr><td>${row.type}</td><td class="font-semibold">${row.name}</td><td>${row.linked}</td><td>${row.owner}</td><td>${row.note}</td></tr>`).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);">No assurance records available yet.</td></tr>'}
+                                    ...d.evidence.slice(0,5).map(e => ({ type:'Evidence', name:e.title, linked:e.controlId || e.relatedTo || e.related || '-', owner:e.owner || '-', note:e.type || 'Document', editId: e.id, editFn: 'editEvidence' })),
+                                    ...d.treatments.slice(0,5).map(t => { const L = this.getTreatmentLinkedRecord(t, d); return { type:'Treatment', name: (t.plan && String(t.plan).trim()) ? (String(t.plan).length > 80 ? String(t.plan).slice(0,77) + '…' : String(t.plan)) : (t.type || 'Treatment'), linked: L.title || '-', owner:t.owner || '-', note:t.status || '-', editId: t.id, editFn: 'editTreatment' }; }),
+                                    ...d.controlTests.slice(0,5).map(t => ({ type:'Test', name:t.controlName || t.controlId || t.id, linked:t.controlId || '-', owner:t.tester || t.owner || '-', note:t.result || t.status || '-', editId: t.id, editFn: 'editTest' })),
+                                    ...d.findings.slice(0,5).map(f => ({ type:'Finding', name:f.title || f.name || f.id, linked:f.relatedTo || f.controlId || '-', owner:f.owner || '-', note:f.status || '-', editId: f.id, editFn: 'editFinding' }))
+                                ].slice(0,10).map(row => `<tr style="cursor:default;"><td>${row.type}</td><td class="font-semibold">${row.name}</td><td>${row.linked}</td><td>${row.owner}</td><td>${row.note}</td><td><button type="button" class="btn btn-ghost btn-sm" onclick="app.${row.editFn}('${String(row.editId).replace(/'/g, "\\'")}')" title="Edit"><i class="bi bi-pencil"></i></button></td></tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">No assurance records available yet.</td></tr>'}
                             </tbody>
                         </table>
                     </div>
@@ -8776,7 +8905,7 @@ saveEvidence(editId) {
                             ${criticalRisks.length > 0 ? `
                                 <h4 style="font-size: 14px; margin-bottom: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle); color: var(--accent-red);">⚠️ Critical Risks Requiring Immediate Attention</h4>
                                 <table style="margin-bottom: 24px;">
-                                    <thead><tr><th>ID</th><th>Risk</th><th>Category</th><th>Score</th><th>Owner</th><th>Status</th></tr></thead>
+                                    <thead><tr><th>ID</th><th>Risk</th><th>Category</th><th>Score</th><th>Owner</th><th>Status</th><th style="width:72px;">Actions</th></tr></thead>
                                     <tbody>
                                         ${criticalRisks.map(r => `
                                             <tr>
@@ -8786,6 +8915,7 @@ saveEvidence(editId) {
                                                 <td><span class="badge badge-red">${r.likelihood * r.impact}</span></td>
                                                 <td>${r.owner || '-'}</td>
                                                 <td><span class="badge badge-${r.status === 'Closed' ? 'green' : r.status === 'In Progress' ? 'amber' : 'red'}">${r.status}</span></td>
+                                                <td><button type="button" class="btn btn-ghost btn-sm" onclick="app.editRisk('${String(r.id).replace(/'/g, "\\'")}')" title="Edit risk"><i class="bi bi-pencil"></i></button></td>
                                             </tr>
                                         `).join('')}
                                     </tbody>
@@ -8795,7 +8925,7 @@ saveEvidence(editId) {
                             <h4 style="font-size: 14px; margin-bottom: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle);">Complete Risk Register</h4>
                             ${d.risks.length > 0 ? `
                                 <table>
-                                    <thead><tr><th>ID</th><th>Risk</th><th>Category</th><th>L</th><th>I</th><th>Score</th><th>Status</th></tr></thead>
+                                    <thead><tr><th>ID</th><th>Risk</th><th>Category</th><th>L</th><th>I</th><th>Score</th><th>Status</th><th style="width:72px;">Actions</th></tr></thead>
                                     <tbody>
                                         ${d.risks.map(r => {
                                             const score = r.likelihood * r.impact;
@@ -8809,6 +8939,7 @@ saveEvidence(editId) {
                                                     <td>${r.impact}</td>
                                                     <td><span class="badge badge-${scoreClass}">${score}</span></td>
                                                     <td><span class="badge badge-${r.status === 'Closed' ? 'green' : r.status === 'In Progress' ? 'amber' : 'gray'}">${r.status}</span></td>
+                                                    <td><button type="button" class="btn btn-ghost btn-sm" onclick="app.editRisk('${String(r.id).replace(/'/g, "\\'")}')" title="Edit risk"><i class="bi bi-pencil"></i></button></td>
                                                 </tr>
                                             `;
                                         }).join('')}
@@ -8869,7 +9000,7 @@ saveEvidence(editId) {
                             <h4 style="font-size: 14px; margin-bottom: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--border-subtle);">Control Catalog</h4>
                             ${d.controls.length > 0 ? `
                                 <table>
-                                    <thead><tr><th>ID</th><th>Control</th><th>Framework</th><th>Ref</th><th>Effectiveness</th><th>Owner</th></tr></thead>
+                                    <thead><tr><th>ID</th><th>Control</th><th>Framework</th><th>Ref</th><th>Effectiveness</th><th>Owner</th><th style="width:72px;">Actions</th></tr></thead>
                                     <tbody>
                                         ${d.controls.map(c => `
                                             <tr>
@@ -8879,6 +9010,7 @@ saveEvidence(editId) {
                                                 <td><span class="font-mono">${c.ref || '-'}</span></td>
                                                 <td><span class="badge badge-${c.effectiveness === 'Effective' ? 'green' : c.effectiveness === 'Partially Effective' ? 'amber' : c.effectiveness === 'Ineffective' ? 'red' : 'gray'}">${c.effectiveness}</span></td>
                                                 <td>${c.owner || '-'}</td>
+                                                <td><button type="button" class="btn btn-ghost btn-sm" onclick="app.editControl('${String(c.id).replace(/'/g, "\\'")}')" title="Edit control"><i class="bi bi-pencil"></i></button></td>
                                             </tr>
                                         `).join('')}
                                     </tbody>
@@ -13461,10 +13593,27 @@ saveEvidence(editId) {
                 <div class="form-group"><label class="form-label">Review Date</label><input class="form-input" id="f-reviewDate" type="date" value="${item?.reviewDate || ''}"></div>
             </div>
         `, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveRiskAppetite('${item?.id || ''}')">${isEdit ? 'Update' : 'Save'}</button>`);
+        // Clamp tolerance max to 1–25 even when typed
+        setTimeout(() => {
+            const el = document.getElementById('f-toleranceMax');
+            if (!el) return;
+            if (el.dataset?.clampAttached === '1') return;
+            el.dataset.clampAttached = '1';
+            const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+            const normalize = () => {
+                let v = parseInt(el.value || 0);
+                if (isNaN(v)) v = 1;
+                el.value = String(clamp(v, 1, 25));
+            };
+            el.addEventListener('input', normalize);
+            normalize();
+        }, 50);
     }
     saveRiskAppetite(editId) {
         const statement = document.getElementById('f-statement')?.value?.trim(); if (!statement) { this.toast('Statement required', 'error'); return; }
-        const entry = { category: document.getElementById('f-category')?.value, appetiteLevel: document.getElementById('f-appetiteLevel')?.value, toleranceMax: parseInt(document.getElementById('f-toleranceMax')?.value)||12, statement, boardApproved: document.getElementById('f-boardApproved')?.value === 'true', reviewDate: document.getElementById('f-reviewDate')?.value || '' };
+        const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+        const tol = clamp(parseInt(document.getElementById('f-toleranceMax')?.value) || 12, 1, 25);
+        const entry = { category: document.getElementById('f-category')?.value, appetiteLevel: document.getElementById('f-appetiteLevel')?.value, toleranceMax: tol, statement, boardApproved: document.getElementById('f-boardApproved')?.value === 'true', reviewDate: document.getElementById('f-reviewDate')?.value || '' };
         const d = this.getActiveData(); if (!d.riskAppetiteStatements) d.riskAppetiteStatements = [];
         if (editId) { const idx = d.riskAppetiteStatements.findIndex(x => x.id === editId); if (idx >= 0) Object.assign(d.riskAppetiteStatements[idx], entry); }
         else { entry.id = this.generateId('RA'); entry.createdAt = new Date().toISOString(); d.riskAppetiteStatements.push(entry); }
@@ -13814,7 +13963,7 @@ saveEvidence(editId) {
         this.auditSimState = simState;
 
         // Calculate Audit Ready Score
-        const ctrlWithEv = controls.filter(ct => evidence.some(e => e.controlId === ct.id || e.linkedControl === ct.id)).length;
+        const ctrlWithEv = controls.filter(ct => evidence.some(e => this.evidenceMatchesControl(e, ct.id))).length;
         const ctrlTested = controls.filter(ct => tests.some(t => t.controlId === ct.id)).length;
         const evQuality = (d.evidenceScores || []).length;
         const auditScore = controls.length > 0 ? Math.round(((ctrlWithEv / controls.length) * 35 + (ctrlTested / controls.length) * 35 + Math.min(1, evQuality / Math.max(1, controls.length)) * 30)) : 0;
@@ -13909,7 +14058,7 @@ saveEvidence(editId) {
                             ${simState.scope.map(ctId => {
                                 const ct = controls.find(x => x.id === ctId);
                                 if (!ct) return '';
-                                const hasEv = evidence.some(e => e.controlId === ctId || e.linkedControl === ctId);
+                                const hasEv = evidence.some(e => this.evidenceMatchesControl(e, ctId));
                                 const hasTest = tests.some(t => t.controlId === ctId);
                                 const wp = simState.workpapers.find(w => w.controlId === ctId) || {};
                                 return `<div style="border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: 12px; margin-bottom: 10px;">
@@ -20237,11 +20386,11 @@ saveEvidence(editId) {
                                 <tr onclick="app.editEvidenceScore('${item.id}')">
                                     <td style="font-weight: 500;">${this.esc(item.evidenceName)}</td>
                                     <td style="color: var(--text-secondary); font-size: 12px;">${this.esc(item.controlName || '-')}</td>
-                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.relevance||0) >= 16 ? 'green' : (item.relevance||0) >= 10 ? 'amber' : 'red'});">${item.relevance || 0}</span></td>
-                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.completeness||0) >= 16 ? 'green' : (item.completeness||0) >= 10 ? 'amber' : 'red'});">${item.completeness || 0}</span></td>
-                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.timeliness||0) >= 16 ? 'green' : (item.timeliness||0) >= 10 ? 'amber' : 'red'});">${item.timeliness || 0}</span></td>
-                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.reliability||0) >= 16 ? 'green' : (item.reliability||0) >= 10 ? 'amber' : 'red'});">${item.reliability || 0}</span></td>
-                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.sufficiency||0) >= 16 ? 'green' : (item.sufficiency||0) >= 10 ? 'amber' : 'red'});">${item.sufficiency || 0}</span></td>
+                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.relevance||0) >= 20 ? 'green' : (item.relevance||0) >= 13 ? 'amber' : 'red'});">${item.relevance || 0}</span></td>
+                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.completeness||0) >= 20 ? 'green' : (item.completeness||0) >= 13 ? 'amber' : 'red'});">${item.completeness || 0}</span></td>
+                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.timeliness||0) >= 20 ? 'green' : (item.timeliness||0) >= 13 ? 'amber' : 'red'});">${item.timeliness || 0}</span></td>
+                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.reliability||0) >= 20 ? 'green' : (item.reliability||0) >= 13 ? 'amber' : 'red'});">${item.reliability || 0}</span></td>
+                                    <td style="text-align: center;"><span style="font-weight: 600; color: var(--accent-${(item.sufficiency||0) >= 20 ? 'green' : (item.sufficiency||0) >= 13 ? 'amber' : 'red'});">${item.sufficiency || 0}</span></td>
                                     <td style="text-align: center; font-weight: 800; font-size: 16px; color: var(--accent-${rColor});">${total}%</td>
                                     <td><span class="badge badge-${rColor}">${rating}</span></td>
                                     <td>
@@ -20275,12 +20424,12 @@ saveEvidence(editId) {
             <div class="form-group"><label class="form-label">Linked Control</label>
                 <select class="form-select" id="f-controlName"><option value="">— None —</option>${controls.map(c => `<option value="${c.name}" ${item?.controlName === c.name ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
             </div>
-            <p style="font-size: 13px; color: var(--text-muted); margin: 12px 0 8px; font-weight: 600;">Score each dimension (0–20 points each):</p>
-            <div class="form-row"><div class="form-group"><label class="form-label">Relevance (0-20)</label><input type="number" class="form-input" id="f-relevance" min="0" max="20" value="${item?.relevance || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Does it directly support the control?</div></div>
-            <div class="form-group"><label class="form-label">Completeness (0-20)</label><input type="number" class="form-input" id="f-completeness" min="0" max="20" value="${item?.completeness || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Is it comprehensive enough?</div></div></div>
-            <div class="form-row"><div class="form-group"><label class="form-label">Timeliness (0-20)</label><input type="number" class="form-input" id="f-timeliness" min="0" max="20" value="${item?.timeliness || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Is it current and within audit period?</div></div>
-            <div class="form-group"><label class="form-label">Reliability (0-20)</label><input type="number" class="form-input" id="f-reliability" min="0" max="20" value="${item?.reliability || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Is the source trustworthy?</div></div></div>
-            <div class="form-row"><div class="form-group"><label class="form-label">Sufficiency (0-20)</label><input type="number" class="form-input" id="f-sufficiency" min="0" max="20" value="${item?.sufficiency || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Enough to satisfy the auditor?</div></div>
+            <p style="font-size: 13px; color: var(--text-muted); margin: 12px 0 8px; font-weight: 600;">Score each dimension (0–25 points each):</p>
+            <div class="form-row"><div class="form-group"><label class="form-label">Relevance (0-25)</label><input type="number" class="form-input" id="f-relevance" min="0" max="25" value="${item?.relevance || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Does it directly support the control?</div></div>
+            <div class="form-group"><label class="form-label">Completeness (0-25)</label><input type="number" class="form-input" id="f-completeness" min="0" max="25" value="${item?.completeness || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Is it comprehensive enough?</div></div></div>
+            <div class="form-row"><div class="form-group"><label class="form-label">Timeliness (0-25)</label><input type="number" class="form-input" id="f-timeliness" min="0" max="25" value="${item?.timeliness || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Is it current and within audit period?</div></div>
+            <div class="form-group"><label class="form-label">Reliability (0-25)</label><input type="number" class="form-input" id="f-reliability" min="0" max="25" value="${item?.reliability || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Is the source trustworthy?</div></div></div>
+            <div class="form-row"><div class="form-group"><label class="form-label">Sufficiency (0-25)</label><input type="number" class="form-input" id="f-sufficiency" min="0" max="25" value="${item?.sufficiency || 0}"><div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">Enough to satisfy the auditor?</div></div>
             <div class="form-group"><label class="form-label">Total Score</label><div style="font-size: 32px; font-weight: 800; color: var(--accent-amber); text-align: center; padding-top: 4px;" id="f-totalPreview">0%</div></div></div>
             <div class="form-group"><label class="form-label">Assessor Notes</label><textarea class="form-textarea" id="f-notes" rows="2">${item?.notes || ''}</textarea></div>
         `, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveEvidenceScore('${item?.id || ''}')">${isEdit ? 'Update' : 'Save Score'}</button>`);
@@ -20288,7 +20437,16 @@ saveEvidence(editId) {
         setTimeout(() => {
             const ids = ['f-relevance','f-completeness','f-timeliness','f-reliability','f-sufficiency'];
             const updatePreview = () => {
-                const total = ids.reduce((s, id) => s + (parseInt(document.getElementById(id)?.value) || 0), 0);
+                const maxPer = 25;
+                const maxTotal = maxPer * ids.length;
+                const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+                const rawTotal = ids.reduce((s, id) => {
+                    const el = document.getElementById(id);
+                    let v = parseInt(el?.value || 0);
+                    if (isNaN(v)) v = 0;
+                    return s + clamp(v, 0, maxPer);
+                }, 0);
+                const total = Math.min(100, Math.max(0, Math.round((rawTotal / maxTotal) * 100)));
                 const el = document.getElementById('f-totalPreview');
                 if (el) { el.textContent = total + '%'; el.style.color = total >= 80 ? 'var(--accent-green)' : total >= 50 ? 'var(--accent-amber)' : 'var(--accent-red)'; }
             };
@@ -20304,13 +20462,16 @@ saveEvidence(editId) {
         if (!evidenceName) { this.toast('Please enter evidence name', 'error'); return; }
         const data = this.getActiveData();
         if (!data.evidenceScores) data.evidenceScores = [];
-        const relevance = Math.min(20, Math.max(0, parseInt(document.getElementById('f-relevance').value) || 0));
-        const completeness = Math.min(20, Math.max(0, parseInt(document.getElementById('f-completeness').value) || 0));
-        const timeliness = Math.min(20, Math.max(0, parseInt(document.getElementById('f-timeliness').value) || 0));
-        const reliability = Math.min(20, Math.max(0, parseInt(document.getElementById('f-reliability').value) || 0));
-        const sufficiency = Math.min(20, Math.max(0, parseInt(document.getElementById('f-sufficiency').value) || 0));
-        const totalScore = relevance + completeness + timeliness + reliability + sufficiency;
-        const item = { id: editId || this.generateId('EVS'), evidenceName, controlName: document.getElementById('f-controlName')?.value || '', relevance, completeness, timeliness, reliability, sufficiency, totalScore, notes: document.getElementById('f-notes').value, createdAt: editId ? (data.evidenceScores.find(c => c.id === editId)?.createdAt || new Date().toISOString()) : new Date().toISOString(), updatedAt: new Date().toISOString() };
+        const maxPer = 25;
+        const relevance = Math.min(maxPer, Math.max(0, parseInt(document.getElementById('f-relevance').value) || 0));
+        const completeness = Math.min(maxPer, Math.max(0, parseInt(document.getElementById('f-completeness').value) || 0));
+        const timeliness = Math.min(maxPer, Math.max(0, parseInt(document.getElementById('f-timeliness').value) || 0));
+        const reliability = Math.min(maxPer, Math.max(0, parseInt(document.getElementById('f-reliability').value) || 0));
+        const sufficiency = Math.min(maxPer, Math.max(0, parseInt(document.getElementById('f-sufficiency').value) || 0));
+        const rawTotal = relevance + completeness + timeliness + reliability + sufficiency;
+        const maxTotal = maxPer * 5;
+        const totalScore = Math.round((rawTotal / maxTotal) * 100);
+        const item = { id: editId || this.generateId('EVS'), evidenceName, controlName: document.getElementById('f-controlName')?.value || '', relevance, completeness, timeliness, reliability, sufficiency, rawTotal, maxTotal, totalScore, notes: document.getElementById('f-notes').value, createdAt: editId ? (data.evidenceScores.find(c => c.id === editId)?.createdAt || new Date().toISOString()) : new Date().toISOString(), updatedAt: new Date().toISOString() };
         if (editId) { const idx = data.evidenceScores.findIndex(c => c.id === editId); if (idx !== -1) data.evidenceScores[idx] = item; } else { data.evidenceScores.push(item); }
         this.saveData('evidenceScores'); closeModal(); this.renderEvidenceScoring(); this.toast(editId ? 'Evidence score updated' : 'Evidence scored', 'success');
     }
@@ -20669,10 +20830,34 @@ saveEvidence(editId) {
             <div class="form-group"><label class="form-label">Key Findings</label><textarea class="form-textarea" id="f-findings" rows="2">${item?.findings || ''}</textarea></div>
             <div class="form-group"><label class="form-label">Next Review Date</label><input class="form-input" id="f-nextReview" type="date" value="${item?.nextReview || ''}"></div>
         `, `<button class="btn btn-secondary" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="app.saveVendorRisk('${item?.id || ''}')">${isEdit ? 'Update' : 'Save Assessment'}</button>`);
+        // Clamp numeric inputs to max=25 even when typed
+        setTimeout(() => {
+            const ids = ['f-securityScore','f-complianceScore','f-financialScore','f-operationalScore'];
+            const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+            ids.forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                if (el.dataset?.clampAttached === '1') return;
+                el.dataset.clampAttached = '1';
+                el.addEventListener('input', () => {
+                    let v = parseInt(el.value || 0);
+                    if (isNaN(v)) v = 0;
+                    el.value = String(clamp(v, 0, 25));
+                });
+                // normalize any prefilled/out-of-range values
+                let init = parseInt(el.value || 0);
+                if (isNaN(init)) init = 0;
+                el.value = String(clamp(init, 0, 25));
+            });
+        }, 50);
     }
     saveVendorRisk(editId) {
         const vendorId = document.getElementById('f-vendorId')?.value; if (!vendorId) { this.toast('Select a vendor', 'error'); return; }
-        const ss = parseInt(document.getElementById('f-securityScore')?.value)||0, cs = parseInt(document.getElementById('f-complianceScore')?.value)||0, fs = parseInt(document.getElementById('f-financialScore')?.value)||0, os = parseInt(document.getElementById('f-operationalScore')?.value)||0;
+        const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+        const ss = clamp(parseInt(document.getElementById('f-securityScore')?.value) || 0, 0, 25);
+        const cs = clamp(parseInt(document.getElementById('f-complianceScore')?.value) || 0, 0, 25);
+        const fs = clamp(parseInt(document.getElementById('f-financialScore')?.value) || 0, 0, 25);
+        const os = clamp(parseInt(document.getElementById('f-operationalScore')?.value) || 0, 0, 25);
         const overallScore = Math.round(((ss+cs+fs+os)/100)*100);
         const entry = { vendorId, securityScore: ss, complianceScore: cs, financialScore: fs, operationalScore: os, overallScore, riskRating: document.getElementById('f-riskRating')?.value || 'Medium', assessmentDate: document.getElementById('f-assessmentDate')?.value || '', findings: document.getElementById('f-findings')?.value?.trim() || '', nextReview: document.getElementById('f-nextReview')?.value || '' };
         const d = this.getActiveData(); if (!d.vendorAssessments) d.vendorAssessments = [];
@@ -20936,34 +21121,25 @@ document.addEventListener('DOMContentLoaded', () => {
 <script>document.getElementById('footer-year').textContent = new Date().getFullYear();</script>
 
 <script>
-/* === Evidence Scoring Hard Guard (0–20 per field, Total max 100%) === */
+/* === Evidence Scoring Guard (only evidence scoring inputs) ===
+   NOTE: Do not clamp all number inputs (it breaks other modules like Vendor Risk Assessment). */
+const EVIDENCE_SCORE_INPUT_IDS = ['f-relevance','f-completeness','f-timeliness','f-reliability','f-sufficiency'];
 function clampEvidenceScores() {
-  document.querySelectorAll('input[type="number"]').forEach(input => {
+  const maxPer = 25;
+  EVIDENCE_SCORE_INPUT_IDS.forEach(id => {
+    const input = document.getElementById(id);
+    if (!input) return;
+    if (input.dataset?.clampAttached === '1') return;
+    input.dataset.clampAttached = '1';
+
     input.addEventListener('input', () => {
       let v = parseInt(input.value || 0);
-
       if (isNaN(v)) v = 0;
       if (v < 0) v = 0;
-      if (v > 20) v = 20;
-
+      if (v > maxPer) v = maxPer;
       input.value = v;
-      safeUpdateEvidenceTotal();
     });
   });
-}
-
-function safeUpdateEvidenceTotal() {
-  let total = 0;
-
-  document.querySelectorAll('input[type="number"]').forEach(i => {
-    let v = parseInt(i.value || 0);
-    if (!isNaN(v)) total += v;
-  });
-
-  const percent = Math.min(100, Math.round(total));
-
-  const el = document.getElementById("evidence-total");
-  if (el) el.innerText = percent + "%";
 }
 
 // Attach after modal renders (dynamic DOM)
